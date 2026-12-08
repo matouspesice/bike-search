@@ -4,7 +4,7 @@ Targets:
   - gravel OR endurance road (Domane, Endurace, Roubaix, Synapse, …)
   - frame size XS/S or ~47–53 cm
   - model year 2021+
-  - budget €400–€1600 (≈ 10–40 tis. Kč)
+  - budget €400–€1640 (≈ 10–40 tis. Kč, kurz 24,39)
   - prefer carbon frame and/or Shimano 105+/GRX / SRAM Rival+
   - exclude race-aero, MTB fully, e-bike, pure trekking city bikes
 
@@ -34,9 +34,7 @@ from build_road_women168 import (
 )
 from size_fit_168 import frame_fit_168
 from export_report import export as export_report
-from filters import czk_to_eur
 from image_urls import willhaben_image
-from linkcheck import filter_live, verify_prices
 from paths import (
     DEALS,
     MERGED_GRAVEL168,
@@ -54,12 +52,17 @@ OUT_TXT = REPORT_GRAVEL168_TXT
 DATA = SCRAPE_GRAVEL
 
 MIN_YEAR = 2019  # was 2021 — more stock; older still scored lower
+# ČNB 7. 12. 2026: 1 EUR = 24,39 Kč. Strop ~40 000 Kč.
+CZK_PER_EUR = 24.39
 PRICE_EUR_MIN = 400
-PRICE_EUR_MAX = 1600
+PRICE_EUR_MAX = 1640  # ≈ 40 000 Kč
+PRICE_CZK_MAX = 40500
 UNKNOWN_SCORE_MIN = 8  # was 10 — keep more size-unknown ads
 
-AT_SOURCES = {"willhaben.at", "radbazar.at", "radlmarkt.at", "biklo.at"}
+AT_SOURCES = {"willhaben.at", "radbazar.at", "radlmarkt.at", "biklo.at", "bazos.at"}
 CZ_SOURCES = {"bazos.cz", "sbazar.cz", "cyklobazar.cz", "biklo.cz"}
+SK_SOURCES = {"bazos.sk", "mtbiker.sk", "biklo.sk"}
+DE_SOURCES = {"biklo.de"}
 
 GENERIC_SOURCES = {
     "bazos.cz": DATA / "bazos_listings.json",
@@ -67,6 +70,11 @@ GENERIC_SOURCES = {
     "cyklobazar.cz": DATA / "cyklobazar_listings.json",
     "radbazar.at": DATA / "radbazar_listings.json",
     "buycycle.com": DATA / "buycycle_listings.json",
+    "bazos.sk": DATA / "bazos_sk_listings.json",
+    "bazos.at": DATA / "bazos_at_listings.json",
+    "mtbiker.sk": DATA / "mtbiker_listings.json",
+    "biklo": DATA / "biklo_gravel_listings.json",
+    "radlmarkt.at": DATA / "radlmarkt_listings.json",
 }
 
 # GRX is the gravel groupset equivalent of 105+
@@ -76,6 +84,15 @@ GROUP_MID = r"(?:\btiagra\b|\bapex\b|\bsora\b|\bgrx\s*400\b|\bmicroshift\b)"
 
 def carbon_ok(text: str) -> bool:
     """Carbon frame, or loose 'karbon/carbon' in ad (common on CZ bazars)."""
+    t = text.lower().replace("karbón", "karbon")
+    # Alu frame with a carbon fork (or Cube C:62 fork) is not a carbon frame.
+    # has_carbon_frame() treats any "c:62" as carbon, including a fork.
+    if re.search(
+        r"hlin[ií]kov\w*\s*r[aá]m|aluminium\b|aluminum\b|"
+        r"alu(?:minium)?\s*(?:rám|rahmen|frame)|rám\s*(?:je\s*)?(?:z\s*)?hlin",
+        t,
+    ) and not re.search(r"karbonov[ýy]\s*r[aá]m|carbon\s*frame|carbonrahmen", t):
+        return False
     if has_carbon_frame(text):
         return True
     t = text.lower()
@@ -95,21 +112,31 @@ def is_wrong_category(text: str) -> tuple[bool, str]:
     bad = [
         "mountainbike", "mountain bike", " mtb ", "enduro", "trailbike",
         "celoodpruž", "celoodpruz", "fully", "full suspension", "hardtail",
-        "e-bike", "e bike", "ebike", "elektro", "pedelec", "bosch motor",
+        "e-bike", "e bike", "ebike", "pedelec", "bosch motor",
+        "elektrokolo", "elektro kolo", "elektrofahrrad", "elektro bicykel",
         "fatbike", "bmx", "downhill", "freeride",
+        "hardtail", "lefty", "29er",
         "kinder", "kinderrad", "dětsk", "detsk", "junior",
         "koloběž", "kolobez", "skládač", "skladacka", "folding",
         "citybike", "city bike", "městské", "mestské", "hollandrad", "cruiser",
-        "triathlon", "zeitfahr", "tt bike", "time trial",
+        "triathlonrad", "triathlon bike", "zeitfahr", "tt bike", "time trial",
         "rahmen only", "jen rám", "nur rahmen", "frameset only", "frameset",
         "rámová sada", "ramova sada", "rámova sada", "rahmenset", "frame set",
         "laufradsatz", "wheelset",
         # fishing / non-bike noise from bazos
         "kaprář", "kaprař", "prut ", "pruty", "feeder", "rybář", "rybar",
         # aggressive race aero (not endurance)
-        "aeroad", "madone", "propel", "foil ", "systemsix", "supersix evo",
-        "tarmac", "aethos", "emonda slr", "allez sprint", "venge",
+        "aeroad", "madone", "propel", "systemsix", "supersix evo",
+        "tarmac", "aethos", "emonda", "allez", "venge",
+        "dogma", "ultimate cf", "canyon ultimate",
     ]
+    # Race bikes that share a name with a gravel model.
+    if re.search(r"\baddict\b", t) and "gravel" not in t:
+        return True, "race addict"
+    if re.search(r"\btcr\b", t) and "gravel" not in t:
+        return True, "race tcr"
+    if re.search(r"\bfoil\b", t):
+        return True, "race foil"
     for kw in bad:
         if kw in t:
             return True, kw.strip()
@@ -157,10 +184,21 @@ def is_gravel_or_endurance(text: str) -> bool:
 
 def groupset_tier_gravel(text: str) -> str:
     t = text.lower()
+    # GRX 400 is 10-speed (Tiagra level). Don't let the bare "grx" rule promote it.
+    if re.search(r"grx[\w\s]{0,10}400\b", t) and not re.search(
+        r"grx[\w\s]{0,10}(?:6|8)00\b", t
+    ):
+        return "mid"
     if re.search(GROUP_GRAVEL_EXTRA, t):
         return "105+"
-    # Bare "105" is common in CZ/AT ads (groupset_tier is stricter).
-    if re.search(r"\b105\b|\bultegra\b|\bdura[\s\-]?ace\b|\brival\b|\bforce\b", t):
+    # Bare "105" is common in CZ/AT ads. "brzdy 105" is not the groupset.
+    t_group = re.sub(
+        r"(?:brzd\w*|brakes?|kotou[cč]\w*|rotor\w*)\s*(?:shimano\s*)?105\b",
+        " ",
+        t,
+    )
+    t_group = re.sub(r"\b105\s*(?:brzd\w*|brakes?)\b", " ", t_group)
+    if re.search(r"\b105\b|\bultegra\b|\bdura[\s\-]?ace\b|\brival\b|\bforce\b", t_group):
         return "105+"
     base = groupset_tier(text)
     if base == "105+":
@@ -243,6 +281,10 @@ def score_gravel(
     if price_eur and price_eur <= 900:
         score += 2
         notes.append("steal?")
+    # A 38–40k bike on Tiagra/Apex without carbon is a weak deal.
+    if price_eur and price_eur >= 1400 and group != "105+" and not carbon:
+        score -= 4
+        notes.append("drahé na výbavu")
 
     c_score, c_notes = condition_bonus(text)
     score += c_score
@@ -317,6 +359,54 @@ def evaluate(text: str, price_eur: float | None, title: str = "") -> dict | None
     }
 
 
+def _normalize_money(item: dict) -> float | None:
+    """Prefer the currency the ad was listed in, then convert at the ČNB rate."""
+    czk = item.get("price_czk")
+    eur = item.get("price_eur")
+    src = (item.get("source") or "").lower()
+    listed_czk = czk is not None and any(
+        h in src for h in ("bazos.cz", "sbazar", "cyklobazar", "biklo.cz")
+    )
+    if listed_czk:
+        price_eur = round(float(czk) / CZK_PER_EUR)
+        item["price_czk"] = float(czk)
+        item["price_eur"] = price_eur
+        return float(price_eur)
+    if eur is not None:
+        item["price_eur"] = float(eur)
+        item["price_czk"] = round(float(eur) * CZK_PER_EUR)
+        return float(eur)
+    if czk is not None:
+        price_eur = round(float(czk) / CZK_PER_EUR)
+        item["price_czk"] = float(czk)
+        item["price_eur"] = price_eur
+        return float(price_eur)
+    return None
+
+
+def _freshness(posted: str | None) -> tuple[int, list[str]]:
+    if not posted:
+        return 0, []
+    from datetime import date
+
+    try:
+        y, m, d = (int(x) for x in posted[:10].split("-"))
+        age = (date.today() - date(y, m, d)).days
+    except ValueError:
+        return 0, []
+    if age < 0 or age > 800:
+        return 0, []
+    if age <= 14:
+        return 3, [f"čerstvé ({age} dní)"]
+    if age <= 45:
+        return 2, [f"nedávné ({age} dní)"]
+    if age <= 90:
+        return 1, [f"{age} dní"]
+    if age > 200:
+        return -1, [f"starší ({age} dní)"]
+    return 0, []
+
+
 def from_generic(source: str, path: Path) -> list[dict]:
     if not path.exists():
         return []
@@ -329,21 +419,29 @@ def from_generic(source: str, path: Path) -> list[dict]:
         ])
         if item.get("year"):
             text += f" model {item['year']}"
-        price = item.get("price_eur")
-        if price is None and item.get("price_czk"):
-            price = czk_to_eur(item["price_czk"])
+        draft = {
+            "source": item.get("source", source),
+            "price_eur": item.get("price_eur"),
+            "price_czk": item.get("price_czk"),
+        }
+        price = _normalize_money(draft)
         meta = evaluate(text, price, item.get("title", ""))
         if not meta:
             continue
+        fresh, fresh_notes = _freshness(item.get("posted"))
+        meta["score"] = meta.get("score", 0) + fresh
+        meta["notes"] = list(meta.get("notes") or []) + fresh_notes
         out.append({
             "source": item.get("source", source),
             "id": item.get("id"),
             "title": (item.get("title", "") or "")[:120],
-            "price_eur": price,
-            "price_czk": item.get("price_czk"),
+            "price_eur": draft.get("price_eur"),
+            "price_czk": draft.get("price_czk"),
             "location": item.get("location", ""),
             "url": item.get("url", ""),
             "image_url": item.get("image_url"),
+            "posted": item.get("posted"),
+            "description": (item.get("description") or "")[:2500],
             **meta,
         })
     return out
@@ -359,6 +457,8 @@ def from_willhaben() -> list[dict]:
         price = wh_price_eur(item)
         a = attr_map(item.get("attributes", {}))
         title = a.get("HEADING", item.get("description", ""))
+        draft = {"source": "willhaben.at", "price_eur": price, "price_czk": None}
+        price = _normalize_money(draft)
         meta = evaluate(text, price, title)
         if not meta:
             continue
@@ -366,10 +466,12 @@ def from_willhaben() -> list[dict]:
             "source": "willhaben.at",
             "id": item.get("id"),
             "title": (title or "")[:120],
-            "price_eur": price,
+            "price_eur": draft.get("price_eur"),
+            "price_czk": draft.get("price_czk"),
             "location": f"{a.get('POSTCODE', '')} {a.get('LOCATION', '')}, {a.get('STATE', '')}".strip(", "),
             "url": listing_url(item),
             "image_url": willhaben_image(item.get("attributes", {})),
+            "description": (item.get("description") or "")[:2500],
             **meta,
         })
     return out
@@ -377,6 +479,94 @@ def from_willhaben() -> list[dict]:
 
 def source_key(name: str) -> str:
     return (name or "").split(" (")[0]
+
+
+def _reject_after_check(entry: dict) -> str:
+    """Drop ads the live text shows are the wrong size, beat up, or too basic."""
+    text = " ".join([
+        entry.get("title") or "",
+        entry.get("blurb") or "",
+        entry.get("description") or "",
+    ]).lower()
+    if entry.get("fit_class") != "likely_fit":
+        return "velikost z popisu nejde"
+    fit = str(entry.get("fit") or "")
+    if re.fullmatch(r"4[4-8]", fit):
+        return "rám pod 49 cm je na 168 cm krátký"
+    for m in re.finditer(r"(\d{3})\s*[–\-]\s*(\d{3})\s*cm", text):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if not (140 <= lo <= hi <= 210):
+            continue
+        if hi <= 165:
+            return f"v inzerátu výška jen do {hi} cm"
+        if lo >= 170:
+            return f"v inzerátu až od {lo} cm"
+    if re.search(r"do\s*16[0-5]\s*cm", text):
+        return "sedí spíš do 165 cm"
+    if "různých velikost" in text or ("veľkostiach" in text and "máme" in text):
+        return "obchod má víc velikostí, není to jedno kolo"
+    if re.search(r"velikost\s*5[0-2]\s*,\s*5[4-6]\s*,\s*5[68]", text):
+        return "katalog více velikostí, není to jedno kolo"
+    title = (entry.get("title") or "").lower()
+    if re.search(r"silničn|silnicn", title) and not re.search(
+        r"gravel|endurance|endurace|domane|defy|roubaix|axial|attain|diverge|silex",
+        title,
+    ):
+        return "obecná silnička bez gravel modelu"
+    if re.search(r"1[67]0\s*[-–]\s*1[89]0", text):
+        return "prodávající píše 170–180 cm"
+    if re.search(r"od\s*168\s*cm\s*do\s*1[78]0", text):
+        return "M, až od 168 cm"
+    if re.search(r"(?:velikost|veľkosť|velkost|vel\.)\s*m\b", text) and not re.search(
+        r"(?:velikost|veľkosť|velkost|vel\.)\s*s\b", text
+    ):
+        return "prodávající píše velikost M"
+    if re.search(r"\b(?:sora|claris)\b", text) and not re.search(r"\b(?:grx|105|ultegra|rival)\b", text):
+        return "sora/claris"
+    if re.search(r"\b(?:dítě|dite)\b", text) or "jezdilo dít" in text:
+        return "dětské / odřené"
+    if "vycentrovat" in text or "vycentrovat" in text:
+        return "kolo potřebuje centrovat"
+    if "trek" in text and re.search(r"(?:vel|rám|rahmen|size).{0,16}\b54\b", text):
+        return "Trek 54 je na 168 cm velké"
+    years = [int(y) for y in re.findall(r"\b(20[0-2]\d)\b", text) if int(y) <= 2026]
+    if years and max(years) < MIN_YEAR:
+        return f"ročník {max(years)} je starší než {MIN_YEAR}"
+    posted = str(entry.get("posted") or "")
+    if posted and posted < "2026-06-01":
+        return "inzerát visí déle než půl roku"
+    return ""
+
+
+def _dedupe_same_bike(entries: list[dict]) -> list[dict]:
+    """Same bike posted twice (Topstone on bazos and cyklobazar, Bulls 52 twice)."""
+
+    def sig(e: dict) -> tuple | None:
+        blob = f"{e.get('title') or ''} {e.get('blurb') or ''}".lower()
+        price = int(e.get("price_czk") or 0)
+        fit = str(e.get("fit") or "")
+        if "topstone" in blob and price == 30000:
+            return ("topstone", 30000)
+        if "bulls" in blob and price == 22000 and "52" in fit:
+            return ("bulls", 22000, "52")
+        return None
+
+    best: dict[tuple, dict] = {}
+    order: list[tuple] = []
+    passthrough: list[dict] = []
+    for e in entries:
+        key = sig(e)
+        if key is None:
+            passthrough.append(e)
+            continue
+        prev = best.get(key)
+        if prev is None:
+            best[key] = e
+            order.append(key)
+            continue
+        if len(e.get("blurb") or "") > len(prev.get("blurb") or ""):
+            best[key] = e
+    return passthrough + [best[k] for k in order]
 
 
 def main() -> None:
@@ -420,12 +610,26 @@ def main() -> None:
             kept.append(m)
 
     if "--no-verify" not in sys.argv:
-        print(f"Verifying {len(kept)} links (dropping sold/expired ads)...")
-        kept, dropped = filter_live(kept)
-        print(f"  dropped {dropped} dead links, {len(kept)} live remain")
-        print(f"Verifying listed prices match the live page...")
-        kept, price_dropped = verify_prices(kept)
-        print(f"  dropped {price_dropped} price mismatches, {len(kept)} remain")
+        from gravel_verify import confirm_listings
+
+        print(f"Opening {len(kept)} ads and checking the live description...")
+        kept, dropped = confirm_listings(kept, evaluate)
+        print(f"  dropped {dropped} (sold, wrong bike, bad size/price), {len(kept)} confirmed")
+        for m in kept:
+            fresh, fresh_notes = _freshness(m.get("posted"))
+            if fresh or fresh_notes:
+                m["score"] = m.get("score", 0) + fresh
+                m["notes"] = list(m.get("notes") or []) + fresh_notes
+        reasons: dict[str, int] = {}
+        filtered: list[dict] = []
+        for m in kept:
+            why = _reject_after_check(m)
+            if why:
+                reasons[why] = reasons.get(why, 0) + 1
+                continue
+            filtered.append(m)
+        print(f"  dropped {len(kept) - len(filtered)} after reading descriptions: {reasons}")
+        kept = _dedupe_same_bike(filtered)
 
     kept.sort(key=lambda x: (-x.get("score", 0), x.get("price_eur") or 9999))
 
@@ -447,8 +651,9 @@ def main() -> None:
         "page_title": "Gravel / Endurance — žena ~168 cm — report",
         "heading": "Gravel / Endurance — žena ~168 cm (XS/S, ≈47–53 cm)",
         "subtitle": (
-            f"bazar €{PRICE_EUR_MIN:.0f}–€{PRICE_EUR_MAX:.0f} · nová do ~50 tis. Kč · "
-            f"velikost dle značky · sytější barvy v záložce Nová"
+            f"bazar do ~40 tis. Kč (€{PRICE_EUR_MIN:.0f}–€{PRICE_EUR_MAX:.0f}, kurz 24,39) · "
+            f"XS/S pro ~168 cm · každý odkaz otevřený, cena a popis sedí · "
+            f"Česko, Slovensko, Rakousko, Německo"
         ),
         "fit_label": "XS/S (≈47–53 cm)",
         "price_min_eur": PRICE_EUR_MIN,

@@ -69,11 +69,19 @@ start mtb/data/reports/report_road168.html
 
 ## Profil: gravel / endurance — žena ~168 cm (XS/S)
 
-Stejné limity jako silniční profil. Typ: **gravel** nebo **endurance**
-(Domane, Endurace, Roubaix, Synapse, Checkpoint, Diverge, …), řazení 105+/GRX/Rival+.
+Rozpočet **do ~40 tis. Kč** (kurz ČNB, strop €1640), velikost **XS/S**
+(≈47–53 cm podle značky), ideálně **karbon** nebo **105+ / GRX / Rival**,
+kolo v pořádku (prasklý rám a inzeráty „na díly“ padají pryč).
+
+Zdroje: willhaben, bazos.cz, sbazar, cyklobazar, radbazar, a navíc
+**bazos.sk, mtbiker.sk, biklo (CZ/SK/AT/DE), radlmarkt.at, bazos.at**.
+
+Každý odkaz ve výsledku se otevře a srovná s popisem (velikost, cena, že tam
+ještě je celé kolo).
 
 ```powershell
 python mtb/scripts/scrape_gravel.py
+python mtb/scripts/scrape_gravel_extra.py
 python mtb/scripts/build_gravel_women168.py
 start mtb/data/reports/report_gravel168.html
 ```

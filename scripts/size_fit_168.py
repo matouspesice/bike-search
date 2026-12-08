@@ -81,7 +81,7 @@ BRAND_CM_OK: dict[str, tuple[int, int]] = {
     "cannondale": (48, 51),  # Synapse/Topstone 51 ≈ S
     "giant": (44, 53),
     "liv": (44, 53),
-    "cube": (47, 53),  # 53 OK borderline; 56+ too big
+    "cube": (47, 51),  # 50 fits ~168; 53 is set up for ~173+
     "merida": (47, 52),
     "scott": (47, 52),
     "orbea": (47, 53),
@@ -182,13 +182,16 @@ def _extract_letters(text: str, title_only: bool = False) -> set[str]:
         out.add(m.group(2))
     for m in re.finditer(_SIZE_LABEL + r"\s*[:=\-]?\s*(xxl|xl|xs|2xs|xxs|s|m|l)\b", s):
         g = m.group(1)
+        # "rám s karbonovou vidlicí" is the preposition, not size S.
+        if g == "s" and re.match(r"\s+[a-záčďéěíňóřšťúůýž]", s[m.end():]):
+            continue
         out.add("xs" if g in ("2xs", "xxs") else g)
     for m in re.finditer(r"[-_/]gr[-_]?(xs|s|m|l|xl|2xs)\b", s):
         g = m.group(1)
         out.add("xs" if g == "2xs" else g)
     if re.search(r"\b(?:extra[\s\-]?small|x[\s\-]?small|xxs|2xs)\b", s):
         out.add("xs")
-    elif re.search(r"\bsmall\b", s):
+    elif re.search(r"\bsmall\b(?!\s+block)", s):
         out.add("s")
     if re.search(r"\bmedium\b", s):
         out.add("m")
@@ -205,19 +208,15 @@ def _extract_letters(text: str, title_only: bool = False) -> set[str]:
         if mt:
             g = mt.group(1)
             out.add("xs" if g in ("2xs", "xxs") else ("xl" if g == "xxl" else g))
+        # "PATH X5 - S / hydraulické" is a size. "kolo s hliníkovým" is not.
         for m in re.finditer(
-            r"(?:^|[\s|/,;(\-])(xxl|xl|xs|2xs|xxs|[sml])(?=[\s|/,;)\-]|$)", tl
+            r"(?:^|[\s\-/|(])(xxl|xl|xs|2xs|xxs|[sml])(?=[\s\-/|),.]|$)",
+            tl,
         ):
             g = m.group(1)
+            if g == "s" and re.match(r"\s*[a-záčďéěíňóřšťúůýž]", tl[m.end():]):
+                continue
             out.add("xs" if g in ("2xs", "xxs") else ("xl" if g == "xxl" else g))
-        # "M-2024" / "Gr. S" / "(Black) M"
-        for m in re.finditer(r"(?:^|[\s(\-])([sml]|xs|xl)(?=[\s)\-/,]|$)", tl):
-            out.add(m.group(1))
-        mt4 = re.search(r"\b(4[4-9]|5[0-9]|6[0-2])\s*$", tl)
-        if mt4:
-            letter = _generic_letter_from_cm(int(mt4.group(1)))
-            if letter:
-                out.add(letter)
         # Rider-height ranges that are clearly too tall
         if re.search(r"(?:1[7-9]\d|18[0-9])\s*(?:–|-|až|bis)?\s*1[89]\d\s*cm", tl):
             out.add("xl")
@@ -284,12 +283,29 @@ def frame_fit_168(text: str, title: str = "") -> tuple[str, str]:
         if m and int(m.group(1)) >= 175:
             return "unlikely", f"{m.group(1)} cm (moc vysoké)"
 
-    # Numeric cm decision (brand-aware)
+    # Numeric cm decision (brand-aware). Frame size beats a rider-height sentence.
     if cms:
         cm = max(cms)
         if not _cm_fits_brand(brand, cm):
             return "unlikely", f"{cm} cm (moc velké pro 168 cm)"
         return "likely_fit", str(cm)
+
+    # Rider-height band that includes ~168 cm ("165–175 cm", "pro 162 až 170 cm").
+    for m in re.finditer(
+        r"(\d{3})\s*(?:–|-|až|bis|/|to)\s*(\d{3})\s*cm",
+        full,
+    ):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if not (140 <= lo <= hi <= 210):
+            continue
+        if hi - lo > 16:
+            continue
+        if not (lo <= TARGET_CM <= hi):
+            return "unlikely", f"{lo}–{hi} cm (mimo 168 cm)"
+        # A band that runs up to 178+ is usually an M/L, not a sure XS/S.
+        if hi > 175:
+            continue
+        return "likely_fit", f"{lo}–{hi} cm"
 
     # Letter decision (body + title)
     big = letters & {"l", "xl"}
@@ -302,6 +318,9 @@ def frame_fit_168(text: str, title: str = "") -> tuple[str, str]:
         return "unlikely", "XL" if "xl" in big else "L (moc velké)"
     if mid and not good:
         return "unlikely", "M (spíš velké pro 168 cm)"
+    # S/M is a coin flip at 168 cm — don't treat it as a clear S.
+    if "s" in letters and "m" in letters and "xs" not in letters:
+        return "unknown", "S/M"
     if good:
         primary = "S" if "s" in good else "XS"
         letter_key = "s" if primary == "S" else "xs"

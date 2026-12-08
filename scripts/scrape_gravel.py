@@ -421,16 +421,21 @@ def scrape_cyklobazar() -> None:
     def parse_list(html: str) -> list[dict]:
         items: list[dict] = []
         seen: set[str] = set()
-        for m in re.finditer(r'<a href="(/inzerat/[^"]+)"[^>]*class="[^"]*cb-offer', html):
-            path = m.group(1)
+        matches = list(re.finditer(
+            r'<a href="(/inzerat/[^"]+)"[^>]*class="([^"]*cb-offer[^"]*)"',
+            html,
+        ))
+        # Full cards first so a sidebar compact duplicate doesn't win.
+        matches.sort(key=lambda m: "cb-offer--compact" in m.group(2))
+        for m in matches:
+            path, cls = m.group(1), m.group(2)
             if path in seen:
                 continue
-            block = html[m.start() : m.start() + 3500]
-            if "cb-offer--compact" in block[:200]:
-                continue
+            end = html.find("</a>", m.end())
+            block = html[m.start() : end + 4] if end > 0 else html[m.start() : m.start() + 2500]
             seen.add(path)
             title_m = re.search(r"<h4>\s*([^<]+?)\s*</h4>", block)
-            loc_m = re.search(r"cb-offer__location[^>]*>\s*([^<]+)", block)
+            loc_m = re.search(r"cb-offer__(?:vertical-)?location[^>]*>\s*([^<]+)", block)
             img_m = re.search(r'<img src="(/uploads/[^"]+)"', block)
             price = parse_price(block)
             if price is None or price < CENA_OD or price > CENA_DO:
@@ -464,26 +469,31 @@ def scrape_cyklobazar() -> None:
         return ""
 
     all_items: dict[str, dict] = {}
+    # The site ignores cena_od and pages with ?vp-page=N (not strana).
+    page_caps = {"gravel-bike": 40, "silnicni-kola": 20}
     for cat in categories:
-        for page in range(1, 16):
-            params = urllib.parse.urlencode({
-                "cena_od": CENA_OD,
-                "cena_do": CENA_DO,
-                "strana": page,
-            })
-            url = f"{base}/{cat}?{params}"
+        stale = 0
+        for page in range(1, page_caps.get(cat, 20) + 1):
+            url = f"{base}/{cat}" if page == 1 else f"{base}/{cat}?vp-page={page}"
             print(f"  {url}")
             try:
                 batch = parse_list(fetch(url))
             except Exception as e:
                 print(f"    fail: {e}")
                 break
-            print(f"    page {page}: {len(batch)}")
-            if not batch:
-                break
+            new = 0
             for it in batch:
-                all_items[it["id"]] = it
-            time.sleep(0.35)
+                if it["id"] not in all_items:
+                    all_items[it["id"]] = it
+                    new += 1
+            print(f"    page {page}: {len(batch)} in budget, +{new} (total {len(all_items)})")
+            if new == 0:
+                stale += 1
+                if stale >= 2:
+                    break
+            else:
+                stale = 0
+            time.sleep(0.3)
 
     items = list(all_items.values())
     print(f"  details {len(items)}")

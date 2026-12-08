@@ -129,7 +129,7 @@ def is_road_bike(text: str) -> bool:
 
 def has_carbon_frame(text: str) -> bool:
     """True only for carbon *frame* — ignore carbon fork / wheels / pedals alone."""
-    t = text.lower()
+    t = text.lower().replace("karbón", "karbon")
     # Explicit alu frame → not carbon frame (even with carbon fork)
     if re.search(
         r"(?:alu(?:minium)?[\s\-]?rahmen|alu[\s\-]?frame|hlin[ií]kov(?:ý|y)\s*r[aá]m|"

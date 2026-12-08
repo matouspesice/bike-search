@@ -5,6 +5,10 @@ import html
 import json
 import sys
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+def _now_local() -> datetime:
+    return datetime.now(ZoneInfo("Europe/Prague"))
 from pathlib import Path
 
 from filters import eur_to_czk
@@ -121,6 +125,7 @@ def _card(e: dict, highlight: bool = False, shop: bool = False) -> str:
       </div>
       <h3><a href="{_esc(e.get('url', ''))}" target="_blank" rel="noopener">{_esc(e.get('title', ''))}</a></h3>
       <p class="loc">{_esc(e.get('location', ''))}</p>
+      {f'<p class="blurb">{_esc(e.get("blurb") or "")}</p>' if e.get("blurb") else ''}
       {f'<p class="notes">{_esc(notes)}</p>' if notes else ''}
     </div>
   </div>
@@ -137,7 +142,7 @@ def write_html(report: dict, path: Path = HTML_OUT) -> Path:
     fit_label = report.get("fit_label", "M/L")
     heading = report.get("heading", "MTB trail / AM deals")
     page_title = report.get("page_title", "MTB trail deals — report")
-    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    generated = _now_local().strftime("%Y-%m-%d %H:%M")
     with_img = sum(1 for e in report.get("all", []) if e.get("image_url"))
     subtitle = report.get(
         "subtitle",
@@ -235,6 +240,7 @@ def write_html(report: dict, path: Path = HTML_OUT) -> Path:
     .price {{ font-weight: 700; font-size: 1.15rem; color: #1b4332; }}
     .was {{ font-weight: 400; font-size: 0.85rem; color: #888; text-decoration: line-through; margin-left: 0.35rem; }}
     .meta, .loc, .notes {{ color: #555; margin: 0.25rem 0; }}
+    .blurb {{ color: #333; margin: 0.35rem 0 0.15rem; font-size: 0.92rem; }}
     .src {{ margin-left: auto; font-size: 0.8rem; color: #888; }}
     h3 {{ margin: 0.35rem 0; font-size: 1.05rem; }}
     h3 a {{ color: #1565c0; text-decoration: none; }}
@@ -311,7 +317,7 @@ def write_html(report: dict, path: Path = HTML_OUT) -> Path:
 
 def write_txt(report: dict, path: Path = TXT_OUT) -> Path:
     heading = report.get("heading", "MTB trail deals")
-    lines = [f"{heading} — {datetime.now():%Y-%m-%d %H:%M}", ""]
+    lines = [f"{heading} — {_now_local():%Y-%m-%d %H:%M}", ""]
 
     def block(title: str, items: list[dict]) -> None:
         if not items:

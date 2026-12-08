@@ -10,8 +10,10 @@ Run:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from paths import (
@@ -67,20 +69,30 @@ REPORTS = [
         "fit": "velikost XS / S (≈47–53 cm)",
         "travel": "gravel nebo endurance · karbon nebo 105+",
         "price": "€400–1600 (do ~40 tis. Kč)",
-        "desc": "Gravel a endurance silniční kola 2021+, XS/S, ideálně karbon nebo řazení 105 / Rival+.",
+        "desc": "Gravel a endurance pro ~168 cm, XS/S, do ~40 tis. Kč. Odkazy jsou otevřené a srovnané s popisem (Česko, Slovensko, Rakousko, Německo).",
     },
 ]
 
 
-def _count(path: Path) -> int:
-    if not path.exists():
-        return 0
-    d = json.load(open(path, encoding="utf-8"))
-    return len(d.get("all", []))
+def _count(path: Path, out_name: str) -> int:
+    if path.exists():
+        d = json.load(open(path, encoding="utf-8"))
+        return len(d.get("all", []))
+    # Other reports were not rebuilt in this run. Keep the count already on the site.
+    index = DOCS / "index.html"
+    if index.exists():
+        text = index.read_text(encoding="utf-8")
+        m = re.search(
+            rf'href="{re.escape(out_name)}"[\s\S]*?class="count">(\d+)',
+            text,
+        )
+        if m:
+            return int(m.group(1))
+    return 0
 
 
 def _card(r: dict) -> str:
-    n = _count(r["merged"])
+    n = _count(r["merged"], r["out"])
     return f"""    <a class="card" href="{r['out']}">
       <h2>{r['title']}</h2>
       <p class="tags"><span>{r['fit']}</span><span>{r['travel']}</span><span>{r['price']}</span></p>
@@ -90,8 +102,12 @@ def _card(r: dict) -> str:
 
 
 def build_index() -> str:
-    cards = "\n".join(_card(r) for r in REPORTS if r["src"].exists())
-    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    cards = "\n".join(
+        _card(r)
+        for r in REPORTS
+        if r["src"].exists() or (DOCS / r["out"]).exists()
+    )
+    generated = datetime.now(ZoneInfo("Europe/Prague")).strftime("%Y-%m-%d %H:%M")
     return f"""<!DOCTYPE html>
 <html lang="cs">
 <head>
@@ -120,11 +136,11 @@ def build_index() -> str:
 </head>
 <body>
   <h1>Bazar kol — přehledy</h1>
-  <p class="sub">Trail/enduro MTB, silniční a gravel/endurance z rakouských a českých bazarů. Odkazy jsou ověřené jako aktivní.</p>
+  <p class="sub">Trail/enduro MTB, silniční a gravel/endurance z bazarů v Česku, na Slovensku a v Rakousku. Odkazy v gravel přehledu jsou otevřené a srovnané s popisem.</p>
   <div class="cards">
 {cards}
   </div>
-  <footer>Vygenerováno {generated} · data z willhaben.at, cyklobazar.cz, bazos.cz a dalších.</footer>
+  <footer>Vygenerováno {generated} · willhaben.at, cyklobazar.cz, bazos.cz, bazos.sk, sbazar.cz, mtbiker.sk, biklo, radbazar.at.</footer>
 </body>
 </html>"""
 
