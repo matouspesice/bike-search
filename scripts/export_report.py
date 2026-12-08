@@ -12,7 +12,7 @@ def _now_local() -> datetime:
 from pathlib import Path
 
 from filters import eur_to_czk
-from image_urls import load_index, lookup
+from image_urls import _abs_willhaben, load_index, lookup
 from paths import MERGED_MTB183, REPORT_MTB183_HTML, REPORT_MTB183_TXT, ensure_layout
 
 DEFAULT_IN = MERGED_MTB183
@@ -79,6 +79,8 @@ def _card(e: dict, highlight: bool = False, shop: bool = False) -> str:
     if e.get("over_budget"):
         cls += " over-budget"
     img = e.get("image_url")
+    if img:
+        img = _abs_willhaben(img)
     img_html = ""
     if img:
         img_html = (

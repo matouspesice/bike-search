@@ -19,15 +19,25 @@ def _attr_map(attrs: dict) -> dict[str, str]:
     return out
 
 
+def _abs_willhaben(path: str) -> str:
+    """MMO is sometimes already a full CDN URL. Don't prefix it twice."""
+    path = path.strip()
+    while path.startswith(WH_CDN + "http"):
+        path = path[len(WH_CDN):]
+    if path.startswith("http://") or path.startswith("https://"):
+        return path
+    return WH_CDN + path.lstrip("/")
+
+
 def willhaben_image(attrs: dict) -> str | None:
     mmo = _attr_map(attrs).get("MMO")
     if mmo:
-        return WH_CDN + mmo.lstrip("/")
+        return _abs_willhaben(mmo)
     all_imgs = _attr_map(attrs).get("ALL_IMAGE_URLS")
     if all_imgs:
         first = all_imgs.split(";")[0].strip()
         if first:
-            return WH_CDN + first.lstrip("/")
+            return _abs_willhaben(first)
     return None
 
 
